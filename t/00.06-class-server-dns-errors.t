@@ -65,18 +65,24 @@ foreach my $case (
     [ 'foo..example.com',                           'with empty label'                      ],
     [ ('a' x 64) . '.example.com',                  'with overlong label'                   ],
     [ join('.', ('a' x 63) x 4) . '.com',           'overlong'                              ],
-    # Net::DNS counts the bytes of labels encoded as UTF-8:
-    [ ("\x{e9}" x 32) . '.example.com',             'with label of 64 bytes in UTF-8'       ],
-    [ join('.', ("\x{e9}" x 20) x 7) . '.com',      'of over 255 bytes in UTF-8'            ],
+    # Without IDN support, Net::DNS counts the bytes of labels encoded as UTF-8:
+    [ ("\x{e9}" x 32) . '.example.com',             'with label of 64 bytes in UTF-8',      1 ],
+    [ join('.', ("\x{e9}" x 20) x 7) . '.com',      'of over 255 bytes in UTF-8',           1 ],
     # Net::DNS reads "\." as a dot within a label:
     [ ('a' x 40) . '\\.' . ('b' x 40) . '.example.com', 'with overlong label with escaped dot' ]
 ) {
-    my ($domain, $description) = @$case;
+    my ($domain, $description, $idn_dependent) = @$case;
+    # With IDN support (Net::LibIDN2), Net::DNS encodes non-ASCII labels as
+    # punycode, so these names are valid and must be queried:
+    my $expected_queries =
+        ($idn_dependent and eval { length(Net::DNS::DomainName->new($domain)->encode) <= 255 })
+            ? 1 : 0;
     @queries = ();
     my $packet = eval { $server->dns_lookup($domain, 'A') };
     my $label = "Server dns_lookup() of invalid domain $description";
     is(($packet ? $packet->header->rcode : "error: $@"), 'NXDOMAIN', "$label NXDOMAIN");
-    is(scalar(@queries),        0,                      "$label does not query resolver");
+    is(scalar(@queries), $expected_queries,
+        "$label " . ($expected_queries ? 'queries resolver (valid with IDN)' : 'does not query resolver'));
 }
 
 
